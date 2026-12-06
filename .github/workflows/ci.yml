@@ -1,0 +1,149 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  dotnet_format:
+    name: dotnet format
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      # --folder: no restore, so the game's assemblies are not needed
+      - name: Run dotnet format
+        run: |
+          mkdir -p format-patches
+          dotnet format whitespace --folder src
+          git diff > format-patches/dotnet-format.patch
+
+      - name: Upload formatting patches
+        uses: actions/upload-artifact@v6
+        with:
+          name: dotnet-format-patch
+          path: format-patches
+
+      - name: Fail if formatting changed files
+        run: |
+          if [ -s format-patches/dotnet-format.patch ]; then
+            echo "::error::dotnet format violations detected"
+            exit 1
+          fi
+
+  python_tests:
+    name: Python tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Test
+        run: python -W error::ResourceWarning -m unittest discover -s tests -v
+
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Run shellcheck
+        run: |
+          shellcheck --version
+          shellcheck -x --severity=warning scripts/*.sh
+
+  ruff:
+    name: ruff
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install ruff
+        run: python3 -m pip install --user ruff
+
+      - name: Run ruff
+        continue-on-error: true
+        run: |
+          ruff --version
+          ruff check tools tests | tee ruff.txt
+
+      - name: Upload ruff report
+        uses: actions/upload-artifact@v6
+        with:
+          name: ruff-report
+          path: ruff.txt
+
+  scripts_unix:
+    name: Scripts (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, macos-latest ]
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Test install/uninstall scripts
+        run: tests/test_scripts.sh
+
+  scripts_windows:
+    name: Scripts (windows, ${{ matrix.shell }})
+    runs-on: windows-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [ pwsh, powershell ]
+
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Test install/uninstall scripts
+        run: ./tests/test_scripts.ps1
+
+  psscriptanalyzer:
+    name: PSScriptAnalyzer
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Run PSScriptAnalyzer
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) {
+            Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          }
+          Invoke-ScriptAnalyzer -Path scripts, tests -Recurse -Severity Warning, Error `
+            -ExcludeRule PSAvoidUsingWriteHost | Tee-Object -Variable results | Format-Table -AutoSize
+          $results | Out-File psscriptanalyzer.txt
+          if ($results) { exit 1 }
+
+      - name: Upload PSScriptAnalyzer report
+        uses: actions/upload-artifact@v6
+        with:
+          name: psscriptanalyzer-report
+          path: psscriptanalyzer.txt

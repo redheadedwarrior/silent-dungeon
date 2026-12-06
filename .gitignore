@@ -1,0 +1,11 @@
+bin/
+obj/
+*.user
+.vs/
+.idea/
+# Metadata dumps are derived from the game's files; keep them out of the repo.
+dumps/
+dist/
+# Local game folder path, written by scripts/common.sh
+.game-dir
+__pycache__/
